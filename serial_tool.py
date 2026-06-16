@@ -374,6 +374,7 @@ class GimbalControlTool(QMainWindow):
     MODE_HOME = 3
     MODE_CIRCLE = 4
     MODE_SINE = 5
+    MODE_STABILIZE = 6
 
     MODE_LABELS = {
         0: "待机 (Idle)",
@@ -382,6 +383,7 @@ class GimbalControlTool(QMainWindow):
         3: "回中 (Home)",
         4: "画圆扫描 (Circle)",
         5: "正弦波 (Sine Wave)",
+        6: "稳定指向 (Stabilize)",
     }
 
     # motor0 = azimuth / yaw / theta, range [-PI, PI]
@@ -461,7 +463,7 @@ class GimbalControlTool(QMainWindow):
         slayout.addWidget(self.btn_open, 0, 5)
 
         slayout.addWidget(QLabel(
-            "协议: 角度(rad),C,P,S,W | 回传: actual0,actual1,target0,target1"
+            "协议: 角度(rad),C,P,S,W,G,K | 回传: roll,pitch,yaw"
         ), 1, 0, 1, 6)
         root.addWidget(settings)
 
@@ -515,13 +517,16 @@ class GimbalControlTool(QMainWindow):
         self.rb_circle = QRadioButton("画圆扫描 (Circle) — 正弦扫描")
         self.rb_sine = QRadioButton("正弦波 (Sine Wave) — 独立正弦波")
 
+        self.rb_stab = QRadioButton("稳定指向 (Stabilize) — 锁定方向自动补偿")
+
         self.rb_idle.setChecked(True)
         for rb, mode_id in [(self.rb_idle, self.MODE_IDLE),
                             (self.rb_position, self.MODE_POSITION),
                             (self.rb_speed, self.MODE_SPEED),
                             (self.rb_home, self.MODE_HOME),
                             (self.rb_circle, self.MODE_CIRCLE),
-                            (self.rb_sine, self.MODE_SINE)]:
+                            (self.rb_sine, self.MODE_SINE),
+                            (self.rb_stab, self.MODE_STABILIZE)]:
             rb.mode_id = mode_id
             mode_layout.addWidget(rb)
             self.mode_btns.addButton(rb)
@@ -647,6 +652,32 @@ class GimbalControlTool(QMainWindow):
         sine_layout.addWidget(btn_apply_sine, 5, 0, 1, 4)
 
         ctrl_layout.addWidget(sine_group)
+
+        # Stabilize parameters
+        stab_group = QGroupBox("稳定指向参数")
+        stab_layout = QGridLayout(stab_group)
+
+        stab_layout.addWidget(QLabel("Yaw 补偿增益:"), 0, 0)
+        self.spin_stab_Kyaw = QDoubleSpinBox()
+        self.spin_stab_Kyaw.setRange(0.0, 10.0)
+        self.spin_stab_Kyaw.setValue(1.0)
+        self.spin_stab_Kyaw.setSingleStep(0.1)
+        self.spin_stab_Kyaw.setDecimals(2)
+        stab_layout.addWidget(self.spin_stab_Kyaw, 0, 1)
+
+        stab_layout.addWidget(QLabel("Pitch 补偿增益:"), 0, 2)
+        self.spin_stab_Kpitch = QDoubleSpinBox()
+        self.spin_stab_Kpitch.setRange(0.0, 10.0)
+        self.spin_stab_Kpitch.setValue(1.0)
+        self.spin_stab_Kpitch.setSingleStep(0.1)
+        self.spin_stab_Kpitch.setDecimals(2)
+        stab_layout.addWidget(self.spin_stab_Kpitch, 0, 3)
+
+        btn_apply_stab = QPushButton("应用稳定增益")
+        btn_apply_stab.clicked.connect(self.on_apply_stab_params)
+        stab_layout.addWidget(btn_apply_stab, 1, 0, 1, 4)
+
+        ctrl_layout.addWidget(stab_group)
 
         # Telemetry
         telem_group = QGroupBox("实时状态")
@@ -995,6 +1026,15 @@ class GimbalControlTool(QMainWindow):
             f"{wave0},{wave1}"
         )
 
+    def cmd_stab_enable(self, enable: bool, kyaw=None, kpitch=None):
+        if enable and kyaw is not None and kpitch is not None:
+            self._send_line(f"G,1,{kyaw:.2f},{kpitch:.2f}")
+        else:
+            self._send_line(f"G,{1 if enable else 0}")
+
+    def cmd_stab_gains(self, kyaw, kpitch):
+        self._send_line(f"K,{kyaw:.2f},{kpitch:.2f}")
+
     # ── Joystick events ────────────────────────────────────────
     def on_joystick(self, x, y):
         self._joy_x = x
@@ -1014,6 +1054,8 @@ class GimbalControlTool(QMainWindow):
             self.cmd_circle_enable(False)
         if self._mode == self.MODE_SINE and new_mode != self.MODE_SINE:
             self.cmd_sine_enable(False)
+        if self._mode == self.MODE_STABILIZE and new_mode != self.MODE_STABILIZE:
+            self.cmd_stab_enable(False)
 
         self._mode = new_mode
         self.lbl_mode_sb.setText(f"模式: {self.MODE_LABELS[self._mode]}")
@@ -1045,6 +1087,10 @@ class GimbalControlTool(QMainWindow):
                 self.cb_sine_wave1.currentIndex(),
             )
             self.cmd_sine_enable(True)
+        elif new_mode == self.MODE_STABILIZE:
+            self.cmd_stab_enable(True,
+                self.spin_stab_Kyaw.value(),
+                self.spin_stab_Kpitch.value())
         elif new_mode == self.MODE_SPEED:
             self._integrated_m0 = self._telem_target0
             self._integrated_m1 = self._telem_target1
@@ -1058,6 +1104,8 @@ class GimbalControlTool(QMainWindow):
             self.cmd_sine_enable(False)
         elif self._mode == self.MODE_CIRCLE:
             self.cmd_circle_enable(False)
+        elif self._mode == self.MODE_STABILIZE:
+            self.cmd_stab_enable(False)
         self.rb_home.setChecked(True)
         self._mode = self.MODE_HOME
         self.lbl_mode_sb.setText(f"模式: {self.MODE_LABELS[self._mode]}")
@@ -1072,6 +1120,8 @@ class GimbalControlTool(QMainWindow):
             self.cmd_circle_enable(False)
         if self._mode == self.MODE_SINE:
             self.cmd_sine_enable(False)
+        if self._mode == self.MODE_STABILIZE:
+            self.cmd_stab_enable(False)
         self.rb_idle.setChecked(True)
         self._mode = self.MODE_IDLE
         self.lbl_mode_sb.setText(f"模式: {self.MODE_LABELS[self._mode]}")
@@ -1107,6 +1157,16 @@ class GimbalControlTool(QMainWindow):
             self.status_bar.showMessage("正弦波参数已更新", 2000)
         else:
             self.status_bar.showMessage("请先切换到正弦波模式", 2000)
+
+    def on_apply_stab_params(self):
+        if self._mode == self.MODE_STABILIZE:
+            self.cmd_stab_gains(
+                self.spin_stab_Kyaw.value(),
+                self.spin_stab_Kpitch.value(),
+            )
+            self.status_bar.showMessage("稳定指向增益已更新", 2000)
+        else:
+            self.status_bar.showMessage("请先切换到稳定指向模式", 2000)
 
     # ── Periodic joystick tick (20 Hz) ─────────────────────────
     def _joy_tick(self):
@@ -1201,6 +1261,8 @@ class GimbalControlTool(QMainWindow):
                 self.cmd_sine_enable(False)
             elif self._mode == self.MODE_CIRCLE:
                 self.cmd_circle_enable(False)
+            elif self._mode == self.MODE_STABILIZE:
+                self.cmd_stab_enable(False)
             self.cmd_set_angles(0.0, 0.0)
             self.close_port()
         event.accept()

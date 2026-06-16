@@ -14,6 +14,7 @@
 "f407_test\usart.o"
 "f407_test\stm32f4xx_it.o"
 "f407_test\stm32f4xx_hal_msp.o"
+"f407_test\bsp_jy901s.o"
 "f407_test\stm32f4xx_hal_adc.o"
 "f407_test\stm32f4xx_hal_adc_ex.o"
 "f407_test\stm32f4xx_hal_rcc.o"

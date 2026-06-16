@@ -41,7 +41,7 @@ extern "C" {
 void MX_DMA_Init(void);
 
 /* USER CODE BEGIN Prototypes */
-
+extern DMA_HandleTypeDef hdma_usart2_rx;
 /* USER CODE END Prototypes */
 
 #ifdef __cplusplus

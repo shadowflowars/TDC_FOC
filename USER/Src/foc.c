@@ -453,6 +453,26 @@ void DFOC_M0_set_Force_Angle(   //力矩闭环
 }
 
 
+
+
+
+
+/**
+	陀螺仪闭环控制
+*/
+float DFOC_M0_setJY901s(
+    PIDController_t* JY901S_loop_M0,
+    float Target,		
+		float now_vel) 
+{
+    float Uq = PIDcontroller_operator(JY901S_loop_M0, Target - now_vel)* PI /180;
+    
+    return Uq;
+}
+
+
+
+
 //开环运动代码
 //float velocityOpenloop(float target_velocity)
 //{

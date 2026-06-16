@@ -140,4 +140,10 @@ void DFOC_M0_set_Velocity_Angle_Current(
     PIDController_t* current_loop_M0,
     float Target
 );
+		
+float DFOC_M0_setJY901s(
+    PIDController_t* JY901S_loop_M0,
+    float Target,		
+		float now_vel);
+
 #endif

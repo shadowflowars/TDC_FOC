@@ -34,6 +34,7 @@
 #include "lowpass_filter.h"
 #include "pid.h"
 #include "inlineCurrent.h"
+#include "Bsp_JY901S.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -71,6 +72,18 @@
  float sine_offset1 = 0.0f;         // M1 直流偏移 (弧度)
  uint8_t sine_wave0 = 1;            // M0 波形: 0=关闭, 1=正弦波, 2=锯齿波
  uint8_t sine_wave1 = 1;            // M1 波形: 0=关闭, 1=正弦波, 2=锯齿波
+
+ // 稳定指向模式参数
+ uint8_t stab_mode = 0;             // 0=关闭, 1=锁定指向
+ float stab_ref_yaw   = 0.0f;       // 锁定时的 yaw 参考 (度)
+ float stab_ref_pitch = 0.0f;       // 锁定时的 pitch 参考 (度)
+ float stab_ref_m0    = 0.0f;       // 锁定时 M0 角度 (rad)
+ float stab_ref_m1    = 0.0f;       // 锁定时 M1 角度 (rad)
+ float stab_K_yaw     = 0.8f;       // yaw 补偿增益
+ float stab_K_pitch   = 0.8f;       // pitch 补偿增益
+
+ LowPassFilter_t Gyro_Yaw_Flt;      // 陀螺仪 yaw 低通滤波
+ LowPassFilter_t Gyro_Pitch_Flt;    // 陀螺仪 pitch 低通滤波
 
  extern float vel_M0_flit;
 
@@ -111,6 +124,7 @@
  PIDController_t angle_loop_M1; // 角度环
  PIDController_t current_loop_M1;
 
+ PIDController_t JY901S_loop_M0; // 速度环
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -171,11 +185,12 @@ int main(void)
   MX_ADC1_Init();
   MX_I2C2_Init();
   MX_TIM3_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 
-//	HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, 200);//ADC DMA
-//
-//	HAL_Delay(1000);
+	HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buffer, 200);//ADC DMA
+
+	HAL_Delay(1000);
 
   HAL_GPIO_WritePin(M1_EN_GPIO_Port, M1_EN_Pin, GPIO_PIN_SET); //使能引脚
 	HAL_GPIO_WritePin(M2_EN_GPIO_Port, M2_EN_Pin, GPIO_PIN_SET); //使能引脚
@@ -192,7 +207,7 @@ int main(void)
 
 	HAL_Delay(500);
 
-	calibrateOffsets(); //电流偏移量
+	//calibrateOffsets(); //电流偏移量
 
 	DWT_Init(); //
 
@@ -205,15 +220,25 @@ int main(void)
 	LPF_init(&M0_current_Flt,0.05);
 	LPF_init(&M1_current_Flt,0.05);
 
-	PID_init(&vel_loop_M0,0.2,1.5,0,100,1.0);//PID 速度
-	PID_init(&angle_loop_M0,1,0,0,1000,50); // 角度
+	LPF_init(&Gyro_Yaw_Flt,   0.05);  // 陀螺仪 yaw 低通滤波
+	LPF_init(&Gyro_Pitch_Flt, 0.05);  // 陀螺仪 pitch 低通滤波
+
+	PID_init(&vel_loop_M0,0.25,1.2,0,100,1.5);//PID 速度
+	PID_init(&angle_loop_M0,1.5,1,0,1000,50); // 角度
 	PID_init(&current_loop_M0,5,200,0,10000,4); //电流环
 
 	PID_init(&vel_loop_M1,0.15,1.5,0,100,1);//PID 速度
 	PID_init(&angle_loop_M1,1.5,0,0,1000,50); // 角度
 	PID_init(&current_loop_M1,5,200,0,10000,4); //电流环
 
+
+  PID_init(&JY901S_loop_M0,0.51,1,0,100,100);//PID 
+
+
 	calibrate_zero_electric_angle(&S0,&S1);//零点
+	
+  JY901S_Init();  // JY901S 串口DMA接收初始化
+	
 
   /* USER CODE END 2 */
 
@@ -222,8 +247,23 @@ int main(void)
  while (1)
   {
 
-    // 正弦波模式: 每轴独立选择波形
-    if (sine_mode) {
+    // 稳定指向模式: 根据陀螺仪偏差补偿电机角度
+    if (stab_mode) {
+        float yaw_f   = LowPassFilter_operator(&Gyro_Yaw_Flt,   jy901s.yaw);
+        float pitch_f = LowPassFilter_operator(&Gyro_Pitch_Flt, jy901s.pitch);
+			 
+        float pitch_err = pitch_f - stab_ref_pitch;
+			  float yaw_err = yaw_f - stab_ref_yaw;
+        motor_target0 = stab_ref_m0 - DFOC_M0_setJY901s(&JY901S_loop_M0,stab_ref_yaw,yaw_f);
+			    //motor_target0 = stab_ref_m0 + stab_K_yaw*(yaw_err * PI /180);
+				  printf("target0=%.2f,motor_target0 =%.2f,yaw=%.2f,PID JY901s == %f,stab_ref_yaw ==%f\r\n",
+			                    Sensor_AS5600_getAngle(&S0),
+			                    motor_target0,jy901s.yaw,
+			                    DFOC_M0_setJY901s(&JY901S_loop_M0,stab_ref_yaw,yaw_f),
+			                    stab_ref_yaw);
+         motor_target1 = stab_ref_m1 + stab_K_pitch*(pitch_err * PI /180);
+    }
+    else if (sine_mode) {
         float t_sec = HAL_GetTick() / 1000.0f;
 
         // --- M0 波形 ---
@@ -257,7 +297,7 @@ int main(void)
         motor_target0 = circle_center_theta + circle_amp_theta * cosf(phase);
         motor_target1 = circle_center_phi   + circle_amp_phi   * sinf(phase);
     }
-
+ //   HAL_Delay(1);
     Sensor_AS5600_update(&S0);
     Sensor_AS5600_update(&S1);
 
@@ -276,10 +316,14 @@ int main(void)
 			&vel_loop_M1,
 			motor_target1
    );
-
+		
+		
+			
+		
+		
     printf("%.2f,%.2f,%.2f,%.2f\r\n",Sensor_AS5600_getAngle(&S0),
-           Sensor_AS5600_getAngle(&S1),motor_target0,motor_target1);
-
+    Sensor_AS5600_getAngle(&S1),motor_target0,motor_target1);
+//  
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -337,7 +381,12 @@ void SystemClock_Config(void)
 
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
-  if(huart -> Instance == USART1)
+  if (huart->Instance == USART2) {
+    JY901S_Parse(jy901s_rx_buf, Size);
+    HAL_UARTEx_ReceiveToIdle_DMA(&huart2, jy901s_rx_buf, JY901S_RX_BUF_SIZE);
+    __HAL_DMA_DISABLE_IT(&hdma_usart2_rx, DMA_IT_HT);
+  }
+  else if(huart -> Instance == USART1)
 	{
 		//printf("\r\nread DMA :%d zijie data: \r\n",Size);
 
@@ -362,14 +411,14 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
         sine_wave1 = (uint8_t)w1;
         sine_mode = 1;
         circle_mode = 0;
+
     }
     // 画圆命令: "C,1" 开启, "C,0" 关闭
     else if (RxBuff[0] == 'C') {
         int enable;
         sscanf((char*)RxBuff, "C,%d", &enable);
         circle_mode = enable;
-        if (enable) sine_mode = 0;
-    }
+     }
     // 画圆参数: "P,ct,cp,at,ap,f" (圆心θ,圆心φ,振幅θ,振幅φ,频率Hz)
     else if (RxBuff[0] == 'P') {
         sscanf((char*)RxBuff, "P,%f,%f,%f",
@@ -380,11 +429,45 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 				circle_mode = 1;
         sine_mode = 0;
     }
+    // 稳定指向: "G,1" 锁定, "G,0" 关闭, "G,1,ky,kp" 锁定并设增益
+    else if (RxBuff[0] == 'G') {
+        int enable = 0;
+        float ky = stab_K_yaw, kp = stab_K_pitch;
+        int n = sscanf((char*)RxBuff, "G,%d,%f,%f", &enable, &ky, &kp);
+        if (n >= 1 && enable) {
+            if (n >= 3) {
+                stab_K_yaw   = ky;
+                stab_K_pitch = kp;
+            }
+            stab_ref_yaw   = jy901s.yaw;
+            stab_ref_pitch = jy901s.pitch;
+            stab_ref_m0    = Sensor_AS5600_getAngle(&S0);
+            stab_ref_m1    = Sensor_AS5600_getAngle(&S1);
+            stab_mode = 1;
+            sine_mode = 0;
+            circle_mode = 0;
+														
+//						PID_init(&vel_loop_M0,0.15,1,0,100,0.5);//PID 速度
+//						PID_init(&angle_loop_M0,0.5,1,0,1000,10); // 角度
+					  PID_init(&vel_loop_M0,0.25,1.5,0,100,0.8);//PID 速度
+	          PID_init(&angle_loop_M0,1,0,0,1000,50); // 角度
+//				
+						PID_init(&vel_loop_M1,0.15,0.15,0,100,1);//PID 速度
+						PID_init(&angle_loop_M1,1,0,0,1000,50); // 角度
+        } else {
+            stab_mode = 0;
+        }
+    }
+    // 稳定增益: "K,ky,kp" (运行时单独调整)
+    else if (RxBuff[0] == 'K') {
+        sscanf((char*)RxBuff, "K,%f,%f", &stab_K_yaw, &stab_K_pitch);
+    }
     // 手动角度: "angle0,angle1"
     else {
         sscanf((char*)RxBuff,"%f,%f",&motor_target0,&motor_target1);
         circle_mode = 0;  // 手动发角度时退出画圆模式
         sine_mode = 0;    // 也退出正弦波模式
+        stab_mode  = 0;
     }
 
     HAL_UARTEx_ReceiveToIdle_DMA(&huart1,RxBuff,LENGTH);

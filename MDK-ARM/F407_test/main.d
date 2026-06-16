@@ -50,3 +50,4 @@ f407_test\main.o: D:\Keil_v5\ARM\ARMCC\Bin\..\include\math.h
 f407_test\main.o: ../USER/Inc/lowpass_filter.h
 f407_test\main.o: ../USER/Inc/pid.h
 f407_test\main.o: ../USER/Inc/inlineCurrent.h
+f407_test\main.o: ../Core/Inc/Bsp_JY901S.h

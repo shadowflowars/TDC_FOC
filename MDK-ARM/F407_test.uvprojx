@@ -609,6 +609,11 @@
               <FileType>1</FileType>
               <FilePath>../Core/Src/stm32f4xx_hal_msp.c</FilePath>
             </File>
+            <File>
+              <FileName>Bsp_JY901S.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\Bsp_JY901S.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
